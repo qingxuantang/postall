@@ -506,11 +506,31 @@ class GenerationController:
                         "Write ALL content in Chinese (中文)."
                     )
                 else:
-                    platform_constraint = (
-                        "Twitter/X: Write as a SINGLE continuous paragraph (no line breaks, no bullet points). "
-                        "Premium account — no character limit. Aim for 600-2000 characters. "
-                        "Do NOT split into thread format. Write ALL content in English."
-                    )
+                    # The X API v2 hard-caps create_tweet at 280 chars for every
+                    # account (note_tweet is read-only), so a long single tweet is
+                    # silently truncated. Switch on the project's twitter.premium
+                    # flag: premium accounts with long-post API access keep the
+                    # long single-paragraph style; everyone else (the safe default)
+                    # generates ONE short tweet within max_length.
+                    from postall.project_config import get_current_project
+                    _proj = get_current_project()
+                    _tw = _proj.platforms.get('twitter') if (_proj and _proj.platforms) else None
+                    _tw_premium = bool(getattr(_tw, 'premium', False)) if _tw else False
+                    _tw_cap = (getattr(_tw, 'max_length', 0) or 0) if _tw else 0
+                    _tw_cap = _tw_cap if _tw_cap > 0 else 280
+                    if _tw_premium:
+                        platform_constraint = (
+                            "Twitter/X: Write as a SINGLE continuous paragraph (no line breaks, no bullet points). "
+                            "Premium account — no character limit. Aim for 600-2000 characters. "
+                            "Do NOT split into thread format. Write ALL content in English."
+                        )
+                    else:
+                        platform_constraint = (
+                            f"Twitter/X: Write ONE single tweet, at most {_tw_cap} characters total. "
+                            "The X API hard-caps posts at 280 chars regardless of account — longer text is silently truncated, so stay within the limit. "
+                            "Open with a strong, specific hook; one tight idea only, NOT an essay. End with the call-to-action link to the landing page. "
+                            "Do NOT split into a thread. Do NOT use 1/, 2/, 3/ numbering. Write ALL content in English."
+                        )
             else:
                 max_len = platform_info.get('max_length', platform_info.get('max_caption_length', 2000))
                 platform_constraint = f"Max length: {max_len} characters."
@@ -834,11 +854,30 @@ Output format — write ONLY the improved post content in markdown:
 - Write ALL content in Chinese (中文). Do NOT mix languages.
 - Use natural, conversational Chinese — not translated-from-English Chinese"""
                 else:
-                    platform_constraint = """- Twitter/X: Write as a SINGLE continuous paragraph (no line breaks, no bullet points, no numbered lists)
+                    # X API v2 caps create_tweet at 280 chars for every account, so
+                    # non-premium accounts must produce ONE short tweet or it gets
+                    # silently truncated. Keyed on the project's twitter.premium flag;
+                    # safe default (no flag) is the short single tweet.
+                    from postall.project_config import get_current_project
+                    _proj = get_current_project()
+                    _tw = _proj.platforms.get('twitter') if (_proj and _proj.platforms) else None
+                    _tw_premium = bool(getattr(_tw, 'premium', False)) if _tw else False
+                    _tw_cap = (getattr(_tw, 'max_length', 0) or 0) if _tw else 0
+                    _tw_cap = _tw_cap if _tw_cap > 0 else 280
+                    if _tw_premium:
+                        platform_constraint = """- Twitter/X: Write as a SINGLE continuous paragraph (no line breaks, no bullet points, no numbered lists)
 - Premium account — no character limit. Aim for 600-2000 characters of substantive content
 - Do NOT split into thread format. Do NOT use 1/, 2/, 3/ numbering
 - Open with a strong hook that grabs attention
 - Write in a natural, conversational English voice — like a real person sharing a thought
+- Write ALL content in English. Do NOT mix languages."""
+                    else:
+                        platform_constraint = f"""- Twitter/X: Write ONE single tweet, at most {_tw_cap} characters total
+- The X API hard-caps posts at 280 chars regardless of account — longer text is silently truncated, so stay within the limit
+- Open with a strong, specific hook; one tight idea only, NOT an essay
+- End with the call-to-action link to the landing page
+- Do NOT split into a thread. Do NOT use 1/, 2/, 3/ numbering
+- Write in a natural, conversational English voice
 - Write ALL content in English. Do NOT mix languages."""
             elif platform == 'linkedin':
                 platform_constraint = """- LinkedIn: Professional long-form posts (800-1500 characters)
