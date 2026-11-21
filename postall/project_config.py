@@ -88,6 +88,7 @@ class PlatformCredentials:
     language: str = ""  # Platform content language: "en", "zh", or "" for default
     post_frequency: int = 0  # Posts per week (0 = use default 5-7)
     max_length: int = 0  # Max content length in chars (0 = use platform default)
+    premium: bool = False  # Premium account (e.g. Twitter — no char limit, no thread splitting)
     credentials: Dict[str, str] = field(default_factory=dict)
 
 
@@ -291,6 +292,7 @@ def load_project(config_path: str) -> ProjectConfig:
             language=pdata.get('language', ''),
             post_frequency=pdata.get('post_frequency', 0),
             max_length=pdata.get('max_length', 0),
+            premium=pdata.get('premium', False),
             credentials=pdata.get('credentials', {})
         )
 
