@@ -208,19 +208,21 @@ class PinterestPublisher:
             "errors": self.config_errors
         }
 
-        # Test API connection if configured
+        # Test API connection if configured — probe the target BOARD (the
+        # capability we actually use), not /user_account. The OAuth token is
+        # typically scoped to boards/pins only (no user_accounts:read), so a
+        # user_account probe would false-negative even when publishing works fine.
         if self.is_configured:
             try:
-                # Try to get user info to verify token
                 response = requests.get(
-                    f"{self.API_BASE}/user_account",
+                    f"{self.API_BASE}/boards/{self.default_board_id}",
                     headers=self._get_headers(),
                     timeout=10
                 )
                 status["api_connection"] = response.status_code == 200
                 if response.status_code == 200:
-                    user_data = response.json()
-                    status["username"] = user_data.get("username")
+                    board = response.json()
+                    status["board_name"] = board.get("name")
             except requests.RequestException:
                 status["api_connection"] = False
 

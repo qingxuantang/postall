@@ -942,26 +942,39 @@ class InstagramPublisher:
         Returns:
             List of public URLs (empty strings for failed conversions)
         """
-        if not MEDIA_SERVER_AVAILABLE:
-            print("Warning: Media server module not available")
+        # Route the image through a shared public media dir: copy the file into
+        # POSTALL_MEDIA_DIR and serve it at POSTALL_MEDIA_BASE_URL/<uuid>.
+        # Instagram's Graph API can only fetch a publicly reachable image URL, so
+        # the file must live behind a GET-only static mount (image types only).
+        # Point POSTALL_MEDIA_BASE_URL at your own public base to enable this.
+        import os, shutil, secrets
+        from pathlib import Path as _Path
+        media_dir = _Path(os.getenv(
+            "POSTALL_MEDIA_DIR", str(_Path.home() / ".postall" / "media-public")))
+        base_url = os.getenv("POSTALL_MEDIA_BASE_URL", "").rstrip("/")
+        if not base_url:
+            print("Warning: POSTALL_MEDIA_BASE_URL not configured in .env")
+            print("Set POSTALL_MEDIA_BASE_URL=https://your-server/media to enable local image publishing")
             return [""] * len(local_paths)
 
-        if not SERVER_BASE_URL:
-            print("Warning: SERVER_BASE_URL not configured in .env")
-            print("Set SERVER_BASE_URL=http://your-server:8080 to enable local image publishing")
-            return [""] * len(local_paths)
-
-        media_server = MediaServer()
         urls = []
-
         for path in local_paths:
-            url = media_server.generate_public_url(path)
-            if url:
+            try:
+                src = _Path(path)
+                if not src.exists():
+                    print(f"   Warning: file not found: {path}")
+                    urls.append("")
+                    continue
+                media_dir.mkdir(parents=True, exist_ok=True)
+                ext = src.suffix.lower() if src.suffix else ".png"
+                name = f"{secrets.token_hex(16)}{ext}"
+                shutil.copy2(src, media_dir / name)
+                url = f"{base_url}/{name}"
                 urls.append(url)
-                print(f"   Generated URL: {url}")
-            else:
+                print(f"   Published to media dir: {url}")
+            except Exception as e:
                 urls.append("")
-                print(f"   Warning: Could not generate URL for {path}")
+                print(f"   Warning: could not publish {path} to media dir: {e}")
 
         return urls
 
