@@ -10,6 +10,8 @@ Required scopes: w_member_social, openid, profile, email
 
 import os
 import json
+import re
+import urllib.parse
 import requests
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -37,7 +39,7 @@ class LinkedInPublisher:
     # LinkedIn API version (YYYYMM format)
     # Versions are valid for ~12 months. Update when you see NONEXISTENT_VERSION errors.
     # Check https://learn.microsoft.com/en-us/linkedin/marketing/versioning for current versions.
-    API_VERSION = "202506"  # Valid version that works
+    API_VERSION = "202606"  # bumped 2026-07-17: 202506 sunset (NONEXISTENT_VERSION on image upload)
 
     # LinkedIn content limits
     COMMENTARY_MAX_LENGTH = 3000  # LinkedIn post character limit
@@ -102,8 +104,12 @@ class LinkedInPublisher:
             try:
                 with open(self.token_file, 'r') as f:
                     tokens = json.load(f)
-                    # Use saved tokens if env vars are not set
-                    if not self.access_token and tokens.get("access_token"):
+                    # The mounted host token file is the source of truth for
+                    # the ROTATING access token: a fresh host-refreshed token
+                    # must OVERRIDE a stale container-env token (2026-07-26 fix
+                    # — daemons were 401'ing on a frozen env access token while
+                    # the host file stayed fresh via auto-refresh).
+                    if tokens.get("access_token"):
                         self.access_token = tokens["access_token"]
                     if not self.refresh_token and tokens.get("refresh_token"):
                         self.refresh_token = tokens["refresh_token"]
@@ -261,23 +267,29 @@ class LinkedInPublisher:
             }
         }
 
-        try:
-            response = requests.post(
-                url,
-                headers=self._get_headers(),
-                json=payload,
-                timeout=30
-            )
+        # Retry once on 401 after refreshing — mirror the text-publish path so
+        # an expired token self-heals here too (2026-07-26 defense-in-depth;
+        # image upload used to hard-fail on 401 while text posts refreshed).
+        for attempt in range(2):
+            try:
+                response = requests.post(
+                    url,
+                    headers=self._get_headers(),
+                    json=payload,
+                    timeout=30
+                )
 
-            if response.status_code == 200:
-                return response.json().get("value")
-            else:
+                if response.status_code == 200:
+                    return response.json().get("value")
+                if response.status_code == 401 and attempt == 0 and self.refresh_access_token():
+                    continue
                 print(f"Image upload init failed: {response.status_code} - {response.text}")
                 return None
 
-        except requests.RequestException as e:
-            print(f"Image upload init error: {e}")
-            return None
+            except requests.RequestException as e:
+                print(f"Image upload init error: {e}")
+                return None
+        return None
 
     def _upload_image_binary(self, upload_url: str, image_path: str) -> bool:
         """
@@ -365,6 +377,64 @@ class LinkedInPublisher:
         else:
             return None
 
+    # Matches the generator's "**First comment (add at publish):** <text/link>"
+    # trailer. The link belongs in the first comment (better LinkedIn reach),
+    # not inline in the post body. Case-insensitive; tolerant of **/no **.
+    _FIRST_COMMENT_RE = re.compile(
+        r'\n+\*{0,2}\s*First comment\s*\(add at publish\)\s*:?\s*\*{0,2}\s*(.+?)\s*$',
+        re.IGNORECASE | re.DOTALL,
+    )
+    # Some channels append the source link inline at the end of the LinkedIn
+    # body ("Original video: <url>" / "原视频：<url>"). An outbound URL in the
+    # LinkedIn body suppresses reach, so move the whole attribution line to the
+    # first comment — the same treatment the "First comment" marker gets.
+    # Matches only a trailing "<label>: <url>" line, so it never touches prose.
+    _TRAILING_LINK_RE = re.compile(
+        r'\n+((?:\*{0,2}\s*)?(?:Original video|原视频(?:链接)?|Source|Watch|视频)\s*[:：]\s*'
+        r'\*{0,2}\s*https?://\S+)\s*$',
+        re.IGNORECASE,
+    )
+
+    def _split_first_comment(self, content: str):
+        """Split a trailing first-comment / source-link line off the body.
+
+        Returns (clean_body, first_comment_text_or_None). Recognises both the
+        explicit marker ("First comment (add at publish): …") and a trailing
+        source link ("Original video: <url>"). If neither is present the body is
+        returned unchanged with None — fully backward compatible: any post
+        without these patterns is untouched.
+        """
+        if not content:
+            return content, None
+        m = self._FIRST_COMMENT_RE.search(content)
+        if not m:
+            m = self._TRAILING_LINK_RE.search(content)
+        if not m:
+            return content, None
+        comment = m.group(1).strip()
+        clean = content[:m.start()].rstrip()
+        return clean, (comment or None)
+
+    def _add_comment(self, post_urn: str, text: str) -> bool:
+        """Post `text` as the first comment on a just-published post.
+
+        Uses the v2 socialActions comments endpoint (same w_member_social scope
+        as posting). Best-effort: a failed comment never fails the post.
+        """
+        try:
+            enc = urllib.parse.quote(post_urn, safe='')
+            url = f"{self.API_BASE}/v2/socialActions/{enc}/comments"
+            payload = {"actor": self.person_urn, "message": {"text": text}}
+            resp = requests.post(url, headers=self._get_headers(), json=payload, timeout=30)
+            if resp.status_code in (200, 201):
+                print(f"   💬 First comment posted on {post_urn}")
+                return True
+            print(f"   ⚠ First comment failed ({resp.status_code}): {resp.text[:200]}")
+            return False
+        except Exception as e:
+            print(f"   ⚠ First comment exception: {e}")
+            return False
+
     def publish(
         self,
         content: str,
@@ -396,20 +466,21 @@ class LinkedInPublisher:
                 "error": f"LinkedIn not configured: {'; '.join(self.config_errors)}"
             }
 
+        # Pull the "First comment (add at publish): ..." trailer out of the body:
+        # the body publishes clean, the link goes in the first comment below.
+        content, first_comment = self._split_first_comment(content)
+
         # Clean metadata before publishing
         content = clean_metadata(content, 'linkedin')
 
-        # Hard fail if content exceeds LinkedIn limit. Silent truncation has
-        # burned us before — the previous `content[:MAX]` slice published posts
-        # cut off mid-sentence with no indication of failure to the caller.
+        # Hard fail if content exceeds LinkedIn limit — silent truncation has burned us before
         if len(content) > self.COMMENTARY_MAX_LENGTH:
             return {
                 "success": False,
                 "error": (
                     f"Content is {len(content)} chars, exceeds LinkedIn cap of "
-                    f"{self.COMMENTARY_MAX_LENGTH}. Refusing to publish a silently "
-                    f"truncated post. Shorten by at least "
-                    f"{len(content) - self.COMMENTARY_MAX_LENGTH} chars and retry."
+                    f"{self.COMMENTARY_MAX_LENGTH}. Refusing to publish a silently truncated post. "
+                    f"Shorten by at least {len(content) - self.COMMENTARY_MAX_LENGTH} chars and retry."
                 ),
                 "length": len(content),
                 "max": self.COMMENTARY_MAX_LENGTH,
@@ -492,17 +563,27 @@ class LinkedInPublisher:
                 # Format: urn:li:share:1234567890 or urn:li:ugcPost:1234567890
                 activity_id = post_id.split(":")[-1] if post_id else ""
 
+                # Post the link as the first comment (best-effort; never fails the post)
+                first_comment_added = False
+                if first_comment and post_id:
+                    first_comment_added = self._add_comment(post_id, first_comment)
+
                 return {
                     "success": True,
                     "postId": post_id,
                     "url": f"https://www.linkedin.com/feed/update/{post_id}" if post_id else None,
+                    "first_comment_added": first_comment_added,
                     "response": response.json() if response.text else {}
                 }
 
             elif response.status_code == 401:
-                # Token expired - try refresh
+                # Token expired - try refresh. Re-attach the first-comment trailer
+                # (content was already split) so the retry re-handles it.
                 if self.refresh_access_token():
-                    return self.publish(content, media_paths, link, link_title, link_description, visibility, alt_text)
+                    retry_content = content
+                    if first_comment:
+                        retry_content = f"{content}\n\n**First comment (add at publish):** {first_comment}"
+                    return self.publish(retry_content, media_paths, link, link_title, link_description, visibility, alt_text)
                 else:
                     return {
                         "success": False,
