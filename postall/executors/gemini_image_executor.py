@@ -700,14 +700,13 @@ def generate_image_with_gemini(
             return result
         print(f"    ⚠️  Imagen 3 failed: {result.get('error', 'Unknown')}")
 
-    # Priority 3: Gemini 2.0 Flash
-    if GEMINI_API_KEY:
-        print(f"    🔄 Trying Gemini 2.0 Flash...")
-        result = _generate_with_gemini_flash(enhanced_prompt, output_path, image_name, width, height, style)
-        if result.get("success"):
-            result["product_context_used"] = product_context_used
-            return result
-        print(f"    ⚠️  Gemini Flash failed: {result.get('error', 'Unknown')}")
+    # Priority 3: Gemini 2.0 Flash — RETIRED 2026-07-01. Google deprecated
+    # `gemini-2.0-flash-exp` (returns 404 NOT_FOUND on generateContent), so
+    # this branch reliably fails on every batch and only pollutes the log.
+    # Keeping the code path documented here so future readers know why it's
+    # missing; do not re-enable without confirming the model is back or
+    # swapping in a live model (e.g. `imagen-3.0-generate-002` via the same
+    # API-key path).
 
     # Priority 4: OpenAI DALL-E 3 (final fallback)
     if OPENAI_API_KEY:
