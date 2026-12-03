@@ -134,6 +134,10 @@ THREADS_ENABLED = os.getenv("THREADS_ENABLED", "false").lower() == "true"
 THREADS_ACCESS_TOKEN = os.getenv("THREADS_ACCESS_TOKEN", "")
 THREADS_USER_ID = os.getenv("THREADS_USER_ID", "")
 
+# WeChat
+WECHAT_ENABLED = os.getenv("WECHAT_ENABLED", "false").lower() == "true"
+WECHAT_API_KEY = os.getenv("WECHAT_API_KEY", "")
+WECHAT_ACCOUNT_ID = os.getenv("WECHAT_ACCOUNT_ID", "")
 
 
 # ================================
@@ -193,6 +197,7 @@ def apply_project_config():
     global TIMEZONE, GENERATION_DAY, GENERATION_TIME
     global REMINDER_1_DAY, REMINDER_1_TIME, REMINDER_2_DAY, REMINDER_2_TIME
     global TWITTER_ENABLED, LINKEDIN_ENABLED, INSTAGRAM_ENABLED
+    global PINTEREST_ENABLED, THREADS_ENABLED, WECHAT_ENABLED
     global PLATFORMS
 
     project = get_current_project()
@@ -220,6 +225,7 @@ def apply_project_config():
             "instagram": "INSTAGRAM_ENABLED",
             "pinterest": "PINTEREST_ENABLED",
             "threads": "THREADS_ENABLED",
+            "wechat": "WECHAT_ENABLED",
         }
         for platform_key, platform_creds in project.platforms.items():
             global_name = platform_to_global.get(platform_key)
@@ -277,6 +283,27 @@ def get_brand_tagline() -> str:
     return os.getenv("BRAND_TAGLINE", "")
 
 
+def get_channel_type() -> str:
+    """Return 'product' for a product channel (may name the product + add a CTA)
+    or 'creator' (default) for a creator channel (no product promotion, no CTA)."""
+    project = get_current_project()
+    if project:
+        return getattr(project, "channel_type", "creator") or "creator"
+    return os.getenv("CHANNEL_TYPE", "creator")
+
+
+def get_product_facts() -> str:
+    """Load the project's product fact sheet (manual/product_facts.md) if present,
+    to ground generated content in real, verified facts. Empty string if absent."""
+    try:
+        facts_path = get_project_root() / "manual" / "product_facts.md"
+        if facts_path.exists():
+            return facts_path.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return ""
+
+
 def get_social_links() -> Dict[str, Dict[str, str]]:
     """Get brand social links from project config."""
     project = get_current_project()
@@ -290,8 +317,13 @@ def get_social_links_text(target_platform: str = "") -> str:
     
     Platform-specific CTA rules:
     - twitter/linkedin: YouTube link only
-    - ai_coach: ALL platforms, with platform-specific tracking suffix
+    - wechat: Bilibili link only
+    - ai_coach: ALL platforms, with platform-specific UTM tracking
     - other/empty: all links
+    
+    UTM tracking (2026-03-07):
+    - Website links get ?utm_source=<platform>&utm_medium=social
+    - Telegram bot links get ?start=<platform>
     """
     links = get_social_links()
     if not links:
@@ -305,30 +337,60 @@ def get_social_links_text(target_platform: str = "") -> str:
         'linkedin': 'linkedin',
         'instagram-posts': 'instagram',
         'instagram': 'instagram',
+        'wechat-posts': 'wechat',
+        'wechat': 'wechat',
     }
     
+    def add_utm_tracking(url: str, source: str) -> str:
+        """Add UTM parameters to website URLs for GA tracking."""
+        # Skip if not a trackable website URL
+        if 't.me/' in url or 'youtube.com' in url or 'bilibili' in url or 'b23.tv' in url:
+            return url
+        # Skip if already has UTM
+        if 'utm_source=' in url:
+            return url
+        # Add UTM params
+        separator = '&' if '?' in url else '?'
+        return f"{url}{separator}utm_source={source}&utm_medium=social"
+    
+    # Chinese platforms use label_zh if available
+    zh_platforms = ('wechat-posts', 'wechat')
+
     parts = []
     for link_key, info in links.items():
-        label = info.get('label', link_key.title())
+        if target_platform in zh_platforms and 'label_zh' in info:
+            label = info['label_zh']
+        else:
+            label = info.get('label', link_key.title())
         url = info.get('url', '')
         if not url:
             continue
         
+        # Get source for tracking
+        source = platform_source_map.get(target_platform, target_platform or 'unknown')
+        
         # Platform-specific filtering
-        # ai_coach and ai_coach_pro links go on ALL platforms (MANDATORY)
+        # Primary product links go on ALL platforms (MANDATORY)
         if link_key in ('ai_coach', 'ai_coach_pro', 'ai_coach_landing'):
-            # Add platform-specific tracking to Telegram bot links
+            # Add platform-specific tracking
             if 't.me/' in url:
-                source = platform_source_map.get(target_platform, target_platform or 'unknown')
-                # Replace or add ?start= parameter
+                # Telegram bot: use ?start= parameter
                 if '?start=' in url:
                     url = re.sub(r'\?start=[^&]*', f'?start={source}', url)
                 else:
                     url = f'{url}?start={source}'
+            else:
+                # Website links: add UTM parameters for GA tracking
+                url = add_utm_tracking(url, source)
             parts.append(f"  - {label}: {url}")
         elif target_platform in ('x-tweets', 'twitter', 'linkedin-posts', 'linkedin'):
             # YouTube + AI Coach for Twitter and LinkedIn
             if link_key not in ('youtube',):
+                continue
+            parts.append(f"  - {label}: {url}")
+        elif target_platform in ('wechat-posts', 'wechat'):
+            # Bilibili + AI Coach for WeChat
+            if link_key not in ('bilibili',):
                 continue
             parts.append(f"  - {label}: {url}")
         else:
@@ -405,6 +467,13 @@ def get_platforms() -> Dict[str, Dict[str, Any]]:
             "output_folder": "substack-posts",
             "posting_times": ["09:00"],
             "enabled": False
+        },
+        "wechat": {
+            "name": "WeChat",
+            "output_folder": "wechat-posts",
+            "max_length": 20000,
+            "posting_times": ["08:00", "12:00"],
+            "enabled": WECHAT_ENABLED
         }
     }
 
@@ -440,7 +509,7 @@ def get_content_pillars() -> Dict[str, int]:
         "product_education": 35,
         "industry_insights": 25,
         "tips_productivity": 20,
-        "customer_stories": 10,
+        "community_engagement": 10,
         "behind_scenes": 5,
         "lead_magnet": 5
     }
