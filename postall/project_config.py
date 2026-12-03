@@ -100,7 +100,7 @@ class ContentStrategy:
         "product_education": 35,
         "industry_insights": 25,
         "tips_productivity": 20,
-        "customer_stories": 10,
+        "community_engagement": 10,
         "behind_scenes": 5,
         "lead_magnet": 5
     })
@@ -127,6 +127,7 @@ class ProjectConfig:
     project_id: str = "default"
     project_name: str = "My Project"
     version: str = "1.0.0"
+    channel_type: str = "creator"  # 'product' = may name product + add CTA; 'creator' = no product promo (default)
 
     # Core configurations
     brand: BrandConfig = field(default_factory=BrandConfig)
@@ -275,10 +276,23 @@ def load_project(config_path: str) -> ProjectConfig:
             reference_images=pdata.get('reference_images', [])
         )
 
-    # Create content strategy
-    strategy_data = data.get('content_strategy', {})
+    # Create content strategy — support both 'content_strategy' and 'content' keys
+    strategy_data = data.get('content_strategy', {}) or data.get('content', {})
+    raw_pillars = strategy_data.get('pillars', {})
+    # If pillars is a list of objects [{name, weight, ...}], convert to {name: weight_pct}
+    if isinstance(raw_pillars, list):
+        pillars = {}
+        for p in raw_pillars:
+            name = p.get('name', '')
+            weight = p.get('weight', 0)
+            # Convert 0.0-1.0 floats to integer percentages
+            if isinstance(weight, float) and weight <= 1.0:
+                weight = int(weight * 100)
+            pillars[name] = weight
+    else:
+        pillars = raw_pillars
     content_strategy = ContentStrategy(
-        pillars=strategy_data.get('pillars', {}),
+        pillars=pillars,
         posting_times=strategy_data.get('posting_times', {}),
         themes=strategy_data.get('themes', []),
         hashtags=strategy_data.get('hashtags', {})
@@ -303,6 +317,7 @@ def load_project(config_path: str) -> ProjectConfig:
         project_id=data.get('project_id', 'default'),
         project_name=data.get('project_name', 'My Project'),
         version=data.get('version', '1.0.0'),
+        channel_type=data.get('channel_type', 'creator'),
         brand=brand,
         products=products,
         default_product=data.get('default_product', ''),
