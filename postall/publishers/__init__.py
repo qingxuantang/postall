@@ -24,15 +24,15 @@ def clean_metadata(text: str, platform: str = 'generic') -> str:
     
     Args:
         text: Raw content with potential metadata
-        platform: Platform name (long-form content keeps ### subheadings)
+        platform: Platform name (wechat keeps ### subheadings)
     
     Returns:
         Clean content ready for publishing
     """
     # Remove # Title lines (e.g. "# Twitter Post 1 - Monday Tweet")
-    text = re.sub(r'^#\s+(?:Twitter|Linkedin|Instagram|Pinterest|Threads)\s+Post.*$', '', text, flags=re.MULTILINE | re.IGNORECASE)
+    text = re.sub(r'^#\s+(?:Twitter|Linkedin|Wechat|Instagram|Pinterest|Threads)\s+Post.*$', '', text, flags=re.MULTILINE | re.IGNORECASE)
     # Remove ## headers (title lines like "## Tweet - xxx" or "## LinkedIn Post - xxx")
-    text = re.sub(r'^##\s+(?:(?:Twitter|Linkedin|Instagram|Pinterest|Threads)\s+)?(?:Tweet|Post|Pin|Thread)\s*[-–—].*$', '', text, flags=re.MULTILINE | re.IGNORECASE)
+    text = re.sub(r'^##\s+(?:(?:Twitter|Linkedin|Wechat|Instagram|Pinterest|Threads)\s+)?(?:Tweet|Post|Article|Pin|Thread)\s*[-–—].*$', '', text, flags=re.MULTILINE | re.IGNORECASE)
     # Remove all metadata lines: **Key:** Value
     text = re.sub(r'^\*\*Post Type:\*\*.*$', '', text, flags=re.MULTILINE)
     text = re.sub(r'^\*\*Theme:\*\*.*$', '', text, flags=re.MULTILINE)
@@ -50,8 +50,24 @@ def clean_metadata(text: str, platform: str = 'generic') -> str:
     # block is reliably stripped regardless of the heading depth the model
     # emits. Also matches the plural `Image Prompts` form.
     text = re.split(r'#{2,}\s*Image Prompts?', text, flags=re.IGNORECASE)[0]
-    # Remove ### section headers
-    text = re.sub(r'^###\s+.*$', '', text, flags=re.MULTILINE)
+    # For non-wechat platforms, strip any remaining ## / ### heading lines.
+    # These are always metadata (e.g. "## Friday Morning Post - ...") — LinkedIn
+    # /Twitter bodies never use markdown headers, so a leftover ## title would
+    # otherwise leak (observed 2026-07-26). wechat keeps its subheads.
+    if platform.lower() != 'wechat':
+        text = re.sub(r'^#{2,3}\s+.*$', '', text, flags=re.MULTILINE)
+    # Strip INLINE markdown emphasis for platforms that render as PLAIN TEXT.
+    # LinkedIn / Twitter / Instagram / Threads / Pinterest do NOT render
+    # markdown, so a leftover **bold**, __bold__, *italic* or `code` shows the
+    # literal symbols (observed 2026-09-09: a LinkedIn post published
+    # "**Cursor**" / "**Claude Code**" verbatim). WeChat publishes with
+    # contentFormat=markdown and DOES render these, so it is excluded — same
+    # carve-out as the ## subheading strip above.
+    if platform.lower() != 'wechat':
+        text = re.sub(r'\*\*([^*\n]+)\*\*', r'\1', text)                              # **bold**
+        text = re.sub(r'__([^_\n]+)__', r'\1', text)                                  # __bold__
+        text = re.sub(r'(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])', r'\1', text)  # *italic*
+        text = re.sub(r'`([^`\n]+)`', r'\1', text)                                    # `code`
     # Remove --- horizontal rules
     text = re.sub(r'^---\s*$', '', text, flags=re.MULTILINE)
     # Clean up excessive blank lines
