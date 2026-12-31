@@ -421,19 +421,31 @@ class LinkedInPublisher:
         Uses the v2 socialActions comments endpoint (same w_member_social scope
         as posting). Best-effort: a failed comment never fails the post.
         """
-        try:
-            enc = urllib.parse.quote(post_urn, safe='')
-            url = f"{self.API_BASE}/v2/socialActions/{enc}/comments"
-            payload = {"actor": self.person_urn, "message": {"text": text}}
-            resp = requests.post(url, headers=self._get_headers(), json=payload, timeout=30)
-            if resp.status_code in (200, 201):
-                print(f"   💬 First comment posted on {post_urn}")
-                return True
-            print(f"   ⚠ First comment failed ({resp.status_code}): {resp.text[:200]}")
-            return False
-        except Exception as e:
-            print(f"   ⚠ First comment exception: {e}")
-            return False
+        # Retry with backoff: commenting on a *just-created* share races with
+        # LinkedIn's propagation lag — the socialActions call can fail instantly
+        # at the publish moment and succeed seconds later (the identical call
+        # returns 201 shortly after). Best-effort never fails the post, but we no
+        # longer give up on the first transient miss.
+        import time as _t
+        enc = urllib.parse.quote(post_urn, safe='')
+        url = f"{self.API_BASE}/v2/socialActions/{enc}/comments"
+        payload = {"actor": self.person_urn, "message": {"text": text}}
+        last = ""
+        for i, delay in enumerate((0, 5, 12)):   # ~17s worst case, after the post is already live
+            if delay:
+                _t.sleep(delay)
+            try:
+                resp = requests.post(url, headers=self._get_headers(), json=payload, timeout=30)
+                if resp.status_code in (200, 201):
+                    print(f"   💬 First comment posted on {post_urn}" + (f" (attempt {i+1})" if i else ""))
+                    return True
+                last = f"{resp.status_code}: {resp.text[:160]}"
+                print(f"   ⚠ First comment attempt {i+1} failed ({last})")
+            except Exception as e:
+                last = str(e)
+                print(f"   ⚠ First comment attempt {i+1} exception: {e}")
+        print(f"   ⚠ First comment gave up after 3 attempts: {last}")
+        return False
 
     def publish(
         self,
