@@ -117,6 +117,7 @@ AI arranges optimal timing and publishes automatically - no manual drag-and-drop
 - **📊 Content Strategy** - Define pillars, themes, and maintain balanced content mix
 - **🃏 Card Collision Ideation** - Accumulate tagged idea cards and collide cross-tag pairs into fresh, non-repeating topics; a weekly rotating story prompt keeps real first-party material flowing in, which fights echo-chamber drift
 - **🙋 Human-in-the-Loop Notifier** - Optional notify / await-reply interface so a pipeline can ask a human and branch on the reply, degrading gracefully to the non-interactive path when unconfigured
+- **📰 Daily Content Stream** - Optional daily pipeline that complements the weekly batch: watch content sources, rank and dedup candidates, ask a human to pick one, expand it into distinct angle options, generate an angle-grounded post, and schedule it — with timeout gates and a zero-noise deadman so the human-in-the-loop never stalls
 - **📈 RLHF Learning** - System improves from your feedback over time
 - **⏰ Smart Scheduling** - Optimal posting times per platform
 - **🔄 Daemon Mode** - Run continuously with auto-generation and publishing
@@ -242,6 +243,7 @@ postall/
 │   │   └── xhs_video_publisher.py  # Xiaohongshu video
 │   ├── cards/                  # Card-collision topic ideation + weekly story prompt
 │   ├── notify/                 # Optional human-in-the-loop notifier
+│   ├── daily/                  # Optional daily content-stream pipeline (sources → shortlist → angles → publish)
 │   ├── generators/             # Content generators (e.g. Xiaohongshu cards)
 │   ├── learning/               # RLHF system
 │   ├── rag/                    # Retrieval of past high-scoring content as few-shot
