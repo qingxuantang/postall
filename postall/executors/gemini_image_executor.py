@@ -420,7 +420,9 @@ CRITICAL RULES - MUST FOLLOW:
 Generate a clean image with NO TEXT WHATSOEVER."""
 
         response = client.models.generate_content(
-            model="gemini-3-pro-image-preview",
+            # Use the GA model id, not a "-preview" alias: preview aliases get
+            # renamed or retired without warning and then 404 only at call time.
+            model="gemini-3-pro-image",
             contents=enhanced_prompt,
             config=types.GenerateContentConfig(
                 response_modalities=['TEXT', 'IMAGE'],
@@ -452,7 +454,7 @@ Generate a clean image with NO TEXT WHATSOEVER."""
                             "success": True,
                             "file_path": str(image_path),
                             "dimensions": f"{width}x{height}",
-                            "model": "gemini-3-pro-image-preview",
+                            "model": "gemini-3-pro-image",
                             "client_type": "gemini_3_pro"
                         }
 
