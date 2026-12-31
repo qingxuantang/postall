@@ -70,6 +70,17 @@ def cmd_publish(args):
     return 0
 
 
+def cmd_fallback(args):
+    from . import fallback
+    fallback.run(load_config())
+    return 0
+
+
+def cmd_deadman(args):
+    from . import monitor
+    return 1 if monitor.run(load_config()) else 0
+
+
 def cmd_status(args):
     cfg = load_config()
     last = load_json(data_path("last_shortlist.json"), {})
@@ -108,6 +119,12 @@ def main():
 
     pb = sub.add_parser("publish")
     pb.set_defaults(fn=cmd_publish)
+
+    fb = sub.add_parser("fallback")
+    fb.set_defaults(fn=cmd_fallback)
+
+    dm = sub.add_parser("deadman")
+    dm.set_defaults(fn=cmd_deadman)
 
     st = sub.add_parser("status")
     st.set_defaults(fn=cmd_status)

@@ -16,6 +16,8 @@ Built in phases:
                Director review steps the workflow drives
   - publish  — conservative queue publisher; generate-only by default,   [D3]
                auto-publishes only platforms opted into publish.auto
+  - fallback — timeout gates so the human-in-the-loop never stalls       [D4]
+  - monitor  — zero-noise deadman for stuck menus/queue rows             [D4]
 
 Opt-in and config-driven (postall.config.get_project_root; POSTALL_DAILY_* env
 overrides). See examples/config.example.json. The human-in-the-loop pick uses the
