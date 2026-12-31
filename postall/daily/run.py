@@ -64,6 +64,12 @@ def cmd_menu_action(args):
     return 0
 
 
+def cmd_publish(args):
+    from . import publish
+    publish.publish_due(load_config())
+    return 0
+
+
 def cmd_status(args):
     cfg = load_config()
     last = load_json(data_path("last_shortlist.json"), {})
@@ -99,6 +105,9 @@ def main():
         mp = sub.add_parser(action)
         mp.add_argument("menu")
         mp.set_defaults(fn=cmd_menu_action)
+
+    pb = sub.add_parser("publish")
+    pb.set_defaults(fn=cmd_publish)
 
     st = sub.add_parser("status")
     st.set_defaults(fn=cmd_status)
