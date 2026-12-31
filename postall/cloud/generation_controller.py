@@ -40,6 +40,38 @@ except ImportError:
     TIMELINESS_AVAILABLE = False
 
 
+def _load_project_voice_block() -> str:
+    """Load the running project's own accumulated voice rules + few-shot edits,
+    if this project ships them.
+
+    Project isolation: a voice layer is shared WITHIN a project and NEVER across
+    projects. A project that wants a few-shot voice layer ships its own
+    ``manual/rules_loader.py`` (+ ``voice_rules.md`` + ``revisions.jsonl``), and
+    we load THAT project's loader by path and call ``build_voice()`` — rules +
+    few-shot only (verified product facts, if any, are injected on their own
+    path, so this avoids double-injecting them).
+
+    A project WITHOUT the loader returns ``""`` here = fully unchanged behavior,
+    so this shared controller stays safe for projects that do not opt in.
+
+    Only the "does this project opt in?" check is guarded. If a project ships a
+    loader but its ``voice_rules.md`` is empty/broken, ``build_voice()`` raises
+    and that propagates: generating a post with none of the voice layer you
+    declared is worse than failing loudly.
+    """
+    from postall.config import get_project_root
+    loader_path = get_project_root() / "manual" / "rules_loader.py"
+    if not loader_path.exists():
+        return ""  # project did not opt into a few-shot voice layer -> unchanged
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_project_rules_loader", loader_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if not hasattr(mod, "build_voice"):
+        return ""  # older loader without the pipeline entrypoint -> unchanged
+    return mod.build_voice() or ""
+
+
 class GenerationController:
     """
     Controls weekly content generation with existence checking.
@@ -827,6 +859,10 @@ Output format — write ONLY the improved post content in markdown:
                 for pillar, weight in content_pillars.items()
             )
 
+            # Optional per-project few-shot voice layer (empty if not opted in)
+            voice_block = _load_project_voice_block()
+            voice_rules_block = f"\n{voice_block}\n" if voice_block else ""
+
             # Language instruction for the prompt
             if platform_language == "zh":
                 lang_instruction = "\n- Write ALL content in Chinese (中文)"
@@ -962,7 +998,7 @@ Brand Info:
 
 Content Pillars (distribution targets):
 {pillars_text}
-
+{voice_rules_block}
 Platform: {platform_name}
 Week Folder: {week_folder}
 
