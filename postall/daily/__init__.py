@@ -3,12 +3,16 @@ PostAll Daily — an optional daily content-stream pipeline.
 
 Complementary to the weekly batch: watch content sources, rank candidates, ask a
 human to pick one, expand it into angle options, generate a post, and schedule it.
-Built in phases; this package currently ships the front half (D1):
+Built in phases:
 
-  - sources  — pluggable SourceAdapter (youtube_rss, manual URLs)
-  - scoring  — config-driven candidate ranking
-  - dedup    — subject-level dedup (collapse clips of the same thing)
-  - shortlist— nightly shortlist with cooldown rotation, pushed via postall.notify
+  - sources  — pluggable SourceAdapter (youtube_rss, manual URLs)      [D1]
+  - scoring  — config-driven candidate ranking                         [D1]
+  - dedup    — subject-level dedup (collapse clips of the same thing)   [D1]
+  - shortlist— nightly shortlist with cooldown rotation, via notify     [D1]
+  - angles   — picked item -> transcript -> N distinct angle options    [D2]
+  - workflow — durable selection + scheduling state machine (LL-026     [D2]
+               human-override, fcntl locks); generate/review steps are
+               injected and wired in D3
 
 Opt-in and config-driven (postall.config.get_project_root; POSTALL_DAILY_* env
 overrides). See examples/config.example.json. The human-in-the-loop pick uses the
