@@ -41,7 +41,7 @@ class ThreadsPublisher:
     # Threads content limits
     TEXT_MAX_LENGTH = 500
     MEDIA_MAX_SIZE_MB = 8
-    CAROUSEL_MAX_ITEMS = 10
+    CAROUSEL_MAX_ITEMS = 20  # Threads official carousel limit is 2–20
 
     # Supported media types
     SUPPORTED_IMAGE_TYPES = ['.jpg', '.jpeg', '.png', '.gif', '.webp']
@@ -497,6 +497,74 @@ class ThreadsPublisher:
             Publish result
         """
         return self.publish(content, media_urls=[image_url])
+
+    def convert_local_to_public_urls(self, local_paths: List[str]) -> List[str]:
+        """Copy local images into a public media dir and return public URLs.
+
+        Threads' Graph API requires media on a public URL — it cannot accept local
+        file paths. Same mechanism as InstagramPublisher.convert_local_to_public_urls:
+        copy into POSTALL_MEDIA_DIR and serve it at POSTALL_MEDIA_BASE_URL/<uuid>.
+        Point POSTALL_MEDIA_BASE_URL at your own public base to enable this.
+        """
+        import shutil
+        import secrets
+        from pathlib import Path as _Path
+        media_dir = _Path(os.getenv("POSTALL_MEDIA_DIR", str(_Path.home() / ".postall" / "media-public")))
+        base_url = os.getenv("POSTALL_MEDIA_BASE_URL", "").rstrip("/")
+        if not base_url:
+            print("Warning: POSTALL_MEDIA_BASE_URL not configured in .env")
+            print("Set POSTALL_MEDIA_BASE_URL=https://your-server/media to enable local image publishing")
+            return ["" for _ in local_paths]
+        urls: List[str] = []
+        for path in local_paths:
+            try:
+                src = _Path(path)
+                if not src.exists():
+                    print(f"   Warning: file not found: {path}")
+                    urls.append("")
+                    continue
+                media_dir.mkdir(parents=True, exist_ok=True)
+                ext = src.suffix.lower() if src.suffix else ".png"
+                name = f"{secrets.token_hex(16)}{ext}"
+                shutil.copy2(src, media_dir / name)
+                url = f"{base_url}/{name}"
+                urls.append(url)
+                print(f"   Published to media CDN: {url}")
+            except Exception as e:
+                print(f"   Warning: could not publish {path} to media CDN: {e}")
+                urls.append("")
+        return urls
+
+    def publish_local_images(
+        self,
+        content: str,
+        local_image_paths: List[str],
+        is_carousel: bool = False,
+    ) -> Dict[str, Any]:
+        """Publish a Threads post from LOCAL image paths (auto-converts to public URLs).
+
+        Preferred entry for deployments where images are generated on the server.
+        Mirrors InstagramPublisher.publish_local_images but without IG's aspect-ratio
+        constraints (Threads is lenient). Empty list / no valid URLs → falls back to a
+        text-only post rather than failing, so a missing image never blocks the text.
+        """
+        if not self.is_configured:
+            return {
+                "success": False,
+                "error": f"Threads not configured: {'; '.join(self.config_errors)}",
+            }
+        if not local_image_paths:
+            return self.publish(content)
+        public_urls = self.convert_local_to_public_urls(local_image_paths)
+        valid_urls = [u for u in public_urls if u]
+        if not valid_urls:
+            print("   Warning: no local image converted to a public URL; posting text-only")
+            return self.publish(content)
+        return self.publish(
+            content=content,
+            media_urls=valid_urls,
+            is_carousel=is_carousel and len(valid_urls) > 1,
+        )
 
 
 def check_threads_status():
