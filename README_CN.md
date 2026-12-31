@@ -22,7 +22,7 @@
 
 ---
 
-PostAll 是一个完整的内容自动化流水线：从你的品牌指南和选题策略出发，多模型生成平台化文案，AI Director 用 8 个维度给每一稿打分，达不到 threshold 的退回重写，只有过关的才发到 Twitter / LinkedIn / WeChat 等平台。
+PostAll 是一个完整的内容自动化流水线：从你的品牌指南和选题策略出发，多模型生成平台化文案，AI Director 用多个维度给每一稿打分，达不到 threshold 的退回重写，只有过关的才发到 Twitter/X / LinkedIn / Instagram / Threads / 小红书 等平台。
 
 ## 🎯 工作流程
 
@@ -47,12 +47,14 @@ AI 安排最佳发布时间并自动发布，无需手动拖拽排期。
 
 ## ✨ 功能特点
 
-- **🤖 AI 内容生成** - 支持 Claude、GPT-4 和 Gemini
+- **🤖 AI 内容生成** - 支持 Claude、OpenAI 和 Gemini
 - **🎯 Director 审核系统** - AI 质量控制，输出**逐条可执行的修改建议**（位置 + 原文 + 替换文本，不只是打分）
 - **📅 时效性上下文** - 自动检测内容引用是否过时，保证生成内容使用当前的 AI 工具术语
 - **📱 多平台发布** - Twitter/X、LinkedIn、Instagram、Pinterest、Threads、小红书
 - **🎨 图片生成** - AI 自动生成配图（Gemini，带重试与退避）
 - **📊 内容策略** - 定义内容支柱、主题，保持均衡的内容组合
+- **🃏 卡片碰撞选题** - 把想法按「一卡一观点 + 标签」积累，碰撞跨标签卡片得到新鲜、不重复的选题；配套每周轮动的「故事提问」仪式持续注入真实第一方素材，对治内容自说自话、吃回音的漂移
+- **🙋 人在环通知器** - 可选的 notify / await-reply 接口，让流水线能问人并按回复分支；没配置时自动降级到非交互路径
 - **📈 RLHF 学习** - 系统从你的反馈中持续改进
 - **⏰ 智能排期** - 每个平台的最佳发布时间
 - **🔄 守护进程模式** - 持续运行，自动生成和发布
@@ -67,11 +69,11 @@ PostAll 专为 AI Agent 自动化设计。使用我们的 **Agent CLI** 或通�
 专为 AI Agent 设计的命令行工具，所有输出都是 JSON 格式：
 
 ```bash
-# 安装
-pip install postall-agent
+# 安装（从仓库安装——尚未发布到 PyPI）
+pip install -e postall-agent
 
 # 生成多平台内容
-postall-agent generate --topic "AI 如何改变我们的工作方式" --platforms twitter,linkedin,wechat,xhs
+postall-agent generate --topic "AI 如何改变我们的工作方式" --platforms twitter,linkedin,xhs
 
 # 输出示例（所有命令返回 JSON）
 {
@@ -80,7 +82,6 @@ postall-agent generate --topic "AI 如何改变我们的工作方式" --platform
   "contents": {
     "twitter": {"thread": ["推文1...", "推文2...", "推文3..."]},
     "linkedin": {"post": "专业内容..."},
-    "wechat": {"title": "标题", "article": "公众号文章..."},
     "xhs": {"title": "小红书标题", "content": "笔记内容...", "tags": ["AI", "效率"]}
   },
   "image_prompt": "A futuristic workspace..."
@@ -145,7 +146,7 @@ cp .env.example .env
 # 编辑 .env 填入你的 API 密钥
 
 # 运行
-python -m postall.cli --project projects/example/project.yaml daemon
+python -m postall.cli daemon --project projects/example/project.yaml
 ```
 
 ### 基础配置
@@ -200,15 +201,21 @@ postall/
 ├── postall/                    # 核心库
 │   ├── cli.py                  # 命令行接口
 │   ├── config.py               # 配置管理
-│   ├── cloud/                  # 云服务
+│   ├── project_config.py       # 项目级配置加载
+│   ├── length_guard.py         # 各平台字数上限
+│   ├── cloud/                  # 核心服务
 │   │   ├── daemon.py           # 后台守护进程
 │   │   ├── generation_controller.py  # AI 内容生成
 │   │   ├── telegram_bot.py     # Telegram 机器人
-│   │   └── notifier.py         # 通知服务
+│   │   ├── notifier.py         # 旧版通知助手
+│   │   ├── database.py         # 排期 / 发布数据库
+│   │   ├── health.py           # 健康日报
+│   │   └── media_server.py     # 配图公网托管
 │   ├── director/               # AI 审核系统
 │   │   └── director.py         # 质量控制
 │   ├── executors/              # AI 模型执行器
 │   │   ├── claude_api_executor.py
+│   │   ├── claude_cli_executor.py
 │   │   ├── gemini_api_executor.py
 │   │   └── gemini_image_executor.py
 │   ├── publishers/             # 平台发布器
@@ -217,23 +224,19 @@ postall/
 │   │   ├── instagram_publisher.py
 │   │   ├── pinterest_publisher.py
 │   │   ├── threads_publisher.py
-│   │   └── xhs_publisher.py    # 小红书
-│   ├── generators/             # 内容生成器
-│   │   └── xhs_cards.py        # 小红书卡片
+│   │   ├── xhs_publisher.py        # 小红书
+│   │   └── xhs_video_publisher.py  # 小红书视频
+│   ├── cards/                  # 卡片碰撞选题 + 每周故事提问
+│   ├── notify/                 # 可选的人在环通知器
+│   ├── generators/             # 内容生成器（如小红书卡片）
 │   ├── learning/               # RLHF 系统
-│   │   ├── feedback_collector.py
-│   │   ├── rlhf_manager.py
-│   │   └── rule_library.py
-│   └── theory_framework/       # 内容框架
-│       ├── hook_types.py
-│       ├── psychology_triggers.py
-│       └── viral_scorer.py
+│   ├── rag/                    # 历史高分内容检索作 few-shot
+│   ├── schedulers/             # 发布时间排期
+│   ├── theory_framework/       # 内容框架（钩子、病毒评分）
+│   └── utils/                  # 共享工具（时效性上下文等）
 ├── projects/
-│   └── example/                # 示例项目
-│       ├── project.yaml        # 品牌和策略配置
-│       ├── output/             # 生成的内容
-│       └── database/           # 持久化数据
-├── docs/                       # 落地页
+│   └── example/                # 示例项目（品牌和策略配置）
+├── docs/                       # 落地页 + 设置指南
 ├── docker-compose.yml
 ├── Dockerfile
 └── .env.example
@@ -471,7 +474,7 @@ Director 是第二个 AI，用于审核生成的内容：
 ```bash
 # AI 服务商（至少需要一个）
 ANTHROPIC_API_KEY=       # Claude API
-OPENAI_API_KEY=          # GPT-4 API
+OPENAI_API_KEY=          # OpenAI API
 GEMINI_API_KEY=          # Gemini API
 
 # Twitter/X

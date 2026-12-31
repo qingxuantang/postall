@@ -22,7 +22,7 @@
 
 ---
 
-PostAll is a complete content automation pipeline that generates platform-optimized posts from your brand guidelines and content strategy, grades them with an AI Director across 8 quality dimensions, and publishes only the ones that clear threshold across Twitter, LinkedIn, WeChat, and more.
+PostAll is a complete content automation pipeline that generates platform-optimized posts from your brand guidelines and content strategy, grades them with an AI Director across multiple quality dimensions, and publishes only the ones that clear threshold across Twitter/X, LinkedIn, Instagram, Threads, Xiaohongshu, and more.
 
 ## 📺 Demo
 
@@ -41,11 +41,11 @@ PostAll is designed for AI agent automation. Use our **Agent CLI** or integrate 
 A dedicated command-line interface for AI agents with JSON output:
 
 ```bash
-# Install
-pip install postall-agent
+# Install (from the repo — not yet published to PyPI)
+pip install -e postall-agent
 
 # Generate content for multiple platforms
-postall-agent generate --topic "AI is changing how we work" --platforms twitter,linkedin,wechat,xhs
+postall-agent generate --topic "AI is changing how we work" --platforms twitter,linkedin,xhs
 
 # Output (all commands return JSON)
 {
@@ -54,7 +54,6 @@ postall-agent generate --topic "AI is changing how we work" --platforms twitter,
   "contents": {
     "twitter": {"thread": ["Tweet 1...", "Tweet 2...", "Tweet 3..."]},
     "linkedin": {"post": "Professional content..."},
-    "wechat": {"title": "标题", "article": "公众号文章..."},
     "xhs": {"title": "小红书标题", "content": "笔记内容...", "tags": ["AI", "效率"]}
   },
   "image_prompt": "A futuristic workspace..."
@@ -110,12 +109,14 @@ AI arranges optimal timing and publishes automatically - no manual drag-and-drop
 
 ## ✨ Features
 
-- **🤖 AI Content Generation** - Powered by Claude, GPT-4, and Gemini
+- **🤖 AI Content Generation** - Powered by Claude, OpenAI, and Gemini
 - **🎯 Director Review System** - AI quality control with **per-issue actionable fixes** (location + original text + suggested replacement, not just a score)
 - **📅 Timeliness Context** - Auto-detects when content references go stale and keeps generated content using current AI tooling vocabulary
 - **📱 Multi-Platform Publishing** - Twitter/X, LinkedIn, Instagram, Pinterest, Threads, Xiaohongshu
 - **🎨 Image Generation** - Auto-generate matching visuals with AI (Gemini with retry/backoff)
 - **📊 Content Strategy** - Define pillars, themes, and maintain balanced content mix
+- **🃏 Card Collision Ideation** - Accumulate tagged idea cards and collide cross-tag pairs into fresh, non-repeating topics; a weekly rotating story prompt keeps real first-party material flowing in, which fights echo-chamber drift
+- **🙋 Human-in-the-Loop Notifier** - Optional notify / await-reply interface so a pipeline can ask a human and branch on the reply, degrading gracefully to the non-interactive path when unconfigured
 - **📈 RLHF Learning** - System improves from your feedback over time
 - **⏰ Smart Scheduling** - Optimal posting times per platform
 - **🔄 Daemon Mode** - Run continuously with auto-generation and publishing
@@ -159,7 +160,7 @@ cp .env.example .env
 # Edit .env with your API keys
 
 # Run
-python -m postall.cli --project projects/example/project.yaml daemon
+python -m postall.cli daemon --project projects/example/project.yaml
 ```
 
 ### Basic Configuration
@@ -214,15 +215,21 @@ postall/
 ├── postall/                    # Core library
 │   ├── cli.py                  # Command-line interface
 │   ├── config.py               # Configuration management
-│   ├── cloud/                  # Cloud services
+│   ├── project_config.py       # Per-project config loading
+│   ├── length_guard.py         # Per-platform length caps
+│   ├── cloud/                  # Core services
 │   │   ├── daemon.py           # Background daemon
 │   │   ├── generation_controller.py  # AI content generation
 │   │   ├── telegram_bot.py     # Telegram bot interface
-│   │   └── notifier.py         # Notifications
+│   │   ├── notifier.py         # Legacy notification helper
+│   │   ├── database.py         # Scheduling / publish DB
+│   │   ├── health.py           # Health digest
+│   │   └── media_server.py     # Public media hosting for images
 │   ├── director/               # AI review system
 │   │   └── director.py         # Quality control
 │   ├── executors/              # AI model executors
 │   │   ├── claude_api_executor.py
+│   │   ├── claude_cli_executor.py
 │   │   ├── gemini_api_executor.py
 │   │   └── gemini_image_executor.py
 │   ├── publishers/             # Platform publishers
@@ -231,23 +238,19 @@ postall/
 │   │   ├── instagram_publisher.py
 │   │   ├── pinterest_publisher.py
 │   │   ├── threads_publisher.py
-│   │   └── xhs_publisher.py    # Xiaohongshu
-│   ├── generators/             # Content generators
-│   │   └── xhs_cards.py        # Xiaohongshu cards
+│   │   ├── xhs_publisher.py        # Xiaohongshu
+│   │   └── xhs_video_publisher.py  # Xiaohongshu video
+│   ├── cards/                  # Card-collision topic ideation + weekly story prompt
+│   ├── notify/                 # Optional human-in-the-loop notifier
+│   ├── generators/             # Content generators (e.g. Xiaohongshu cards)
 │   ├── learning/               # RLHF system
-│   │   ├── feedback_collector.py
-│   │   ├── rlhf_manager.py
-│   │   └── rule_library.py
-│   └── theory_framework/       # Content frameworks
-│       ├── hook_types.py
-│       ├── psychology_triggers.py
-│       └── viral_scorer.py
+│   ├── rag/                    # Retrieval of past high-scoring content as few-shot
+│   ├── schedulers/             # Posting-time scheduling
+│   ├── theory_framework/       # Content frameworks (hooks, viral scoring)
+│   └── utils/                  # Shared utilities (timeliness context, etc.)
 ├── projects/
-│   └── example/                # Example project
-│       ├── project.yaml        # Brand & strategy config
-│       ├── output/             # Generated content
-│       └── database/           # Persistent data
-├── docs/                       # Landing page
+│   └── example/                # Example project (brand & strategy config)
+├── docs/                       # Landing page + setup guides
 ├── docker-compose.yml
 ├── Dockerfile
 └── .env.example
@@ -473,7 +476,7 @@ The system learns from your feedback:
 
 | Platform | Publishing | Image Support | Notes |
 |----------|------------|---------------|-------|
-| Twitter/X | ✅ | ✅ | Threads supported |
+| Twitter/X | ✅ | ✅ | Single tweet or thread |
 | LinkedIn | ✅ | ✅ | Personal & Company pages |
 | Instagram | ✅ | ✅ | Requires Meta Business |
 | Pinterest | ✅ | ✅ | Pin creation |
@@ -485,7 +488,7 @@ The system learns from your feedback:
 ```bash
 # AI Providers (at least one required)
 ANTHROPIC_API_KEY=       # Claude API
-OPENAI_API_KEY=          # GPT-4 API
+OPENAI_API_KEY=          # OpenAI API
 GEMINI_API_KEY=          # Gemini API
 
 # Twitter/X
